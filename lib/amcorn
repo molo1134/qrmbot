@@ -1,9 +1,15 @@
-#!/usr/bin/perl
+#!/usr/bin/perl -w
 
-# amcorn
+# am🌽
 
 use strict;
 use warnings;
+use utf8;
+use feature 'unicode_strings';
+binmode(STDOUT, ":utf8");
+
+use JSON qw( decode_json );
+use POSIX qw(strftime tzset);
 
 use File::Basename;
 use Cwd 'realpath';
@@ -13,23 +19,212 @@ use Util;
 
 my $username = $ENV{'USER'} || $ENV{'USERNAME'} || getpwuid($<);
 
-if (defined $ARGV[0] and $ARGV[0] =~ /about/i){
-  print "Returns current AmCORN price.\n";
+our $exitnonzeroonerror = 1;
+$exitnonzeroonerror = 0 if $username eq getEggdropUID();
+
+# eggdrop doesn't split args on spaces
+@ARGV = split(' ', join(' ', @ARGV));
+
+if (defined $ARGV[0] and $ARGV[0] =~ /about/i) {
+  print "Returns current AmCORN price with 1d/1w/1m trends.\n";
+  print "Source: CBOT corn futures front month (ZC=F) via Yahoo Finance.\n";
   exit 0;
 }
 
-my $ua = "Mozilla/5.0 (X11; Linux x86_64; rv:91.0) Gecko/20100101 Firefox/91.0";
+my $url = "/v8/finance/chart/ZC%3DF?interval=1d&range=3mo";
+my @hosts = ("query1.finance.yahoo.com", "query2.finance.yahoo.com");
 
-my $url = "https://markets.businessinsider.com/commodities/corn-price?op=1";
-open(HTTP, '-|', "curl -A '$ua' --max-time 10 -s -L --insecure '$url' | grep -A4 'price-section__current-value' | head -1");
-binmode(HTTP, ":utf8");
-while ( my $line = <HTTP>) {
-  if ($line =~ /.+?([0-9.]+).+?$/) {
-    my $price = "AmCORN 🌽 $1";
-    print $price, "\n";
-  }
-  chomp $line;
+my $body = cached_fetch($url, @hosts);
+fail("unable to retrieve corn price data from Yahoo Finance") if not defined $body;
+
+my $j = eval { decode_json($body) };
+fail("unable to parse corn price data") if not defined $j;
+
+my $chart = $j->{chart};
+if (defined $chart->{error}) {
+  my $msg = $chart->{error}{description};
+  fail("corn price data error: " . (defined $msg ? $msg : "unknown"));
 }
-close(HTTP);
+my $res = $chart->{result}[0];
+fail("no corn price data returned") if not defined $res;
+
+my $meta = $res->{meta};
+fail("no corn price data returned") if not defined $meta;
+
+# quote prices are in the exchange's own timezone
+$ENV{TZ} = $meta->{exchangeTimezoneName} if defined $meta->{exchangeTimezoneName};
+tzset();
+
+# build the daily close series, skipping holes in the data
+my (@ts, @px);
+my $rawcloses = $res->{indicators}{quote}[0]{close};
+fail("no corn price history returned") if not defined $rawcloses;
+for my $i (0 .. $#$rawcloses) {
+  next if not defined $rawcloses->[$i];
+  next if not defined $res->{timestamp}[$i];
+  push @ts, $res->{timestamp}[$i];
+  push @px, $rawcloses->[$i];
+}
+fail("no corn price history returned") if not @px;
+
+my $live = $meta->{regularMarketPrice};
+$live = $px[-1] if not defined $live;
+
+# if the last bar is today's (still trading, or already settled today),
+# drop it so that $px[-1] is the previous session's close
+if (@ts > 1 and defined $meta->{regularMarketTime}
+    and day($ts[-1]) eq day($meta->{regularMarketTime})) {
+  pop @ts;
+  pop @px;
+}
+
+my $prev = $px[-1];
+my $haveprev = @px >= 2;
+my $chg = $haveprev ? $live - $prev : 0;
+my $chgpct = ($haveprev and $prev != 0) ? $chg / $prev * 100 : 0;
+
+# trend points: 1 week = 5 trading sessions, 1 month = 21
+my $wk = @px >= 5 ? $px[-5] : undef;
+my $mo = @px >= 21 ? $px[-21] : undef;
+
+my $unit = "¢/bu";
+if (defined $meta->{currency} and $meta->{currency} ne "USX") {
+  $unit = $meta->{currency} . "/bu";
+}
+
+my $contract = "";
+if (defined $meta->{shortName} and $meta->{shortName} =~ /,\s*(\S+)\s*$/) {
+  $contract = " $1";
+}
+
+my $trendsymbol = lightblue("→");
+$trendsymbol = green("↑") if $haveprev and $chg > 0;
+$trendsymbol = red("↓") if $haveprev and $chg < 0;
+
+print bold("AmCORN 🌽"), " ", bold(commify(sprintf("%.2f", $live))), $unit;
+if ($haveprev) {
+  print " $trendsymbol ", chgfmt($chg), " (", pctfmt($chgpct), ")";
+}
+
+print " | 1w ", pctfmt(($live - $wk) / $wk * 100) if defined $wk and $wk != 0;
+print " | 1m ", pctfmt(($live - $mo) / $mo * 100) if defined $mo and $mo != 0;
+
+my $sma5 = sma(5, \@px);
+my $sma20 = sma(20, \@px);
+if (defined $sma5 and defined $sma20 and $sma20 != 0) {
+  my $spread = ($sma5 - $sma20) / $sma20 * 100;
+  if ($spread > 0.25) {
+    print " | trend ", green("rising"), " (5d>20d)";
+  } elsif ($spread < -0.25) {
+    print " | trend ", red("falling"), " (5d<20d)";
+  } else {
+    print " | trend ", lightblue("flat"), " (5d≈20d)";
+  }
+}
+
+if (defined $meta->{fiftyTwoWeekHigh} and defined $meta->{fiftyTwoWeekLow}) {
+  print " | 52w ", commify(sprintf("%.2f", $meta->{fiftyTwoWeekLow})), "–",
+        commify(sprintf("%.2f", $meta->{fiftyTwoWeekHigh}));
+}
+
+print " | ", $meta->{fullExchangeName}, $contract;
+print " ", strftime("%a %H:%M %Z", localtime($meta->{regularMarketTime}))
+  if defined $meta->{regularMarketTime} and $meta->{regularMarketTime} > 0;
+print "\n";
 
 exit 0;
+
+# cache the raw quote briefly so a channel full of !amcorn doesn't get us
+# rate limited (HTTP 429) by Yahoo
+sub cached_fetch {
+  my ($url, @hosts) = @_;
+  my $maxage = 60;
+  my $cache = cachefile();
+
+  if (defined $cache and -e $cache) {
+    my $mtime = (stat $cache)[9];
+    if (defined $mtime and (time() - $mtime) <= $maxage) {
+      my $cached = slurp($cache);
+      return $cached if defined $cached and $cached =~ /^\s*\{/;
+    }
+  }
+
+  my $body;
+  foreach my $host (@hosts) {
+    $body = fetch("https://$host$url");
+    last if defined $body;
+  }
+  return undef if not defined $body;
+
+  if (defined $cache) {
+    my $dir = dirname($cache);
+    system("mkdir", "-p", $dir) if not -d $dir;
+    if (-d $dir and open(my $out, '>', $cache)) {
+      binmode($out, ":utf8");
+      print $out $body;
+      close($out);
+    }
+  }
+
+  return $body;
+}
+
+sub cachefile {
+  my $home = $ENV{HOME};
+  return undef if not defined $home or not -d $home;
+  return "$home/.qrmbot/cache/amcorn.json";
+}
+
+sub slurp {
+  my $path = shift;
+  open(my $fh, '<', $path) or return undef;
+  binmode($fh, ":utf8");
+  local $/;
+  my $body = <$fh>;
+  close($fh);
+  return $body;
+}
+
+sub fetch {
+  my $url = shift;
+  my $ua = "Mozilla/5.0";
+  open(my $fh, '-|', 'curl', '-s', '--fail', '--max-time', '10', '-L',
+       '-A', $ua, $url) or return undef;
+  binmode($fh, ":utf8");
+  local $/;
+  my $body = <$fh>;
+  my $ok = close($fh);
+  return undef if not $ok or not defined $body or $body !~ /^\s*\{/;
+  return $body;
+}
+
+sub day {
+  my $epoch = shift;
+  return strftime("%Y-%m-%d", localtime($epoch));
+}
+
+sub sma {
+  my ($n, $ary) = @_;
+  return undef if @$ary < $n;
+  my $sum = 0;
+  $sum += $_ for @$ary[-$n .. -1];
+  return $sum / $n;
+}
+
+sub chgfmt {
+  my $v = shift;
+  my $s = sprintf("%+.2f", $v);
+  return $v > 0 ? green($s) : $v < 0 ? red($s) : lightblue($s);
+}
+
+sub pctfmt {
+  my $v = shift;
+  my $s = sprintf("%+.1f%%", $v);
+  return $v > 0 ? green($s) : $v < 0 ? red($s) : lightblue($s);
+}
+
+sub fail {
+  my $msg = shift;
+  print "$msg\n";
+  exit $exitnonzeroonerror;
+}
