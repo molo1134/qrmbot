@@ -1548,6 +1548,7 @@ division standing + next game).
 Data source: https://site.web.api.espn.com/apis/site/v2/sports/football/nfl/
 
 <!-- !amcon - - some dumb prepper shit -->
+<!-- !armcorn - - corn, but made of arms 💪🌽 -->
 
 * `!activity` -- band activity from pskreporter
 * `!bands` -- display propagation information

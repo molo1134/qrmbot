@@ -781,6 +781,22 @@ proc amcorn_pub { nick host hand chan text } {
 	}
 }
 
+set armcornbin "/home/eggdrop/bin/armcorn"
+bind pub - !armcorn armcorn_pub
+proc armcorn_pub { nick host hand chan text } {
+	if [string equal "#amateurradio" $chan] then {
+		return
+	}
+	global armcornbin
+	putlog "armcorn pub: $nick $host $hand $chan"
+	set fd [open "|${armcornbin}" r]
+	fconfigure $fd -encoding utf-8
+	while {[gets $fd line] >= 0} {
+		putchan $chan "$line"
+	}
+	close $fd
+}
+
 set argpesobin "/home/eggdrop/bin/argpeso"
 bind pub - !argpeso argpeso_pub
 bind pub - !dolarblue argpeso_pub

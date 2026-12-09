@@ -1,0 +1,41 @@
+#!/usr/bin/perl
+#
+# armcorn -- an ear of corn, drawn in flexed arms.
+#
+# 2-clause BSD license.
+
+use strict;
+use warnings;
+use utf8;
+
+binmode(STDOUT, ":utf8");
+
+if (defined $ARGV[0] and $ARGV[0] =~ /about/i) {
+  print "Draws an ear of corn out of 💪 arm emojis.\n";
+  exit 0;
+}
+
+my $arm = "💪";
+my $gap = "  ";	# emoji render two columns wide
+
+my @corn = (
+  "     ##",
+  "    ####",
+  "   ######",
+  "   ######",
+  "   ######",
+  "   ######",
+  "#  ######  #",
+  " # ###### #",
+  "  ########",
+  "   ######",
+  "    ####",
+);
+
+foreach my $row (@corn) {
+  (my $line = $row) =~ s/#/$arm/g;
+  $line =~ s/ /$gap/g;
+  print "$line\n";
+}
+
+exit 0;
