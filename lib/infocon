@@ -17,6 +17,7 @@ use Colors;
 use Util;
 
 use JSON qw( decode_json );
+use File::Path qw( make_path );
 
 my $username = $ENV{'USER'} || $ENV{'USERNAME'} || getpwuid($<);
 # change this to 0 to always exit with success
@@ -46,26 +47,57 @@ my %levels = (
     "Loss of connectivity across a large part of the Internet." },
 );
 
+# Fetch $url, caching it in $cachefile for $maxAge seconds.  Only responses
+# accepted by $valid are cached; if the fetch fails, fall back to a stale
+# cached copy rather than erroring out.
 sub fetch {
-  my ($url, $cachefile) = @_;
+  my ($url, $cachefile, $valid) = @_;
+  my $cached;
   if (-e $cachefile) {
+    $cached = slurp($cachefile);
+    $cached = undef if not $valid->($cached);
     my @st = stat $cachefile;
-    return slurp($cachefile) if $st[7] > 0 and time - $st[9] <= $maxAge;
+    return $cached if defined $cached and time - $st[9] <= $maxAge;
   }
+
   my $data = "";
-  open(HTTP, '-|', "curl --stderr - --max-time 10 -s -L '$url'");
-  binmode(HTTP, ":utf8");
-  { local $/; $data = <HTTP>; }
-  close(HTTP);
-  $data = "" if not defined $data or $? != 0;
-  if ($data ne "") {
-    system("mkdir -p $cachedir") if not -d $cachedir;
-    if (open(my $fh, '>:utf8', $cachefile)) {
-      print $fh $data;
-      close($fh);
-    }
+  if (open(my $http, '-|', "curl --fail --max-time 10 -s -L " . shellQuote($url))) {
+    binmode($http, ":utf8");
+    { local $/; $data = <$http>; }
+    close($http);
+    $data = "" if not defined $data or $? != 0;
   }
-  return $data;
+
+  if ($data ne "" and $valid->($data)) {
+    make_path($cachedir) if not -d $cachedir;
+    my $tmp = "$cachefile.$$";
+    if (open(my $fh, '>:utf8', $tmp)) {
+      print $fh $data;
+      if (close($fh)) {
+        rename($tmp, $cachefile) or unlink($tmp);
+      } else {
+        unlink($tmp);
+      }
+    }
+    return $data;
+  }
+
+  return $cached // "";
+}
+
+sub statusOf {
+  my $json = shift;
+  my $d = eval { decode_json($json) };
+  return undef if ref($d) ne "HASH";
+  my $s = $d->{status};
+  return undef if not defined $s or ref($s) or $s eq "";
+  return lc($s);
+}
+
+sub alertLink {
+  my $html = shift;
+  return undef if $html !~ m{<a\s+href="([^"]+)"[^>]*>\s*(.*?)\s*</a>}is;
+  return ($1, $2);
 }
 
 sub slurp {
@@ -77,10 +109,9 @@ sub slurp {
   return $d // "";
 }
 
-my $json = fetch($statusurl, $statuscache);
-my $status;
-eval { $status = lc(decode_json($json)->{status} // ""); };
-if (not defined $status or $status eq "") {
+my $status = statusOf(fetch($statusurl, $statuscache,
+    sub { defined statusOf($_[0]) }));
+if (not defined $status) {
   print "error: unable to retrieve ISC Infocon status\n";
   exit $exitnonzeroonerror;
 }
@@ -91,14 +122,21 @@ if (not defined $level) {
   exit $exitnonzeroonerror;
 }
 
-my $label = $level->{color}->(" " . uc($status) . " ");
+# pad the label so the background color reads as a badge; skip the padding
+# when there is no color, to avoid doubled spaces
+my $pad = $Colors::highlight eq "none" ? "" : " ";
+my $label = $level->{color}->($pad . uc($status) . $pad);
 print "ISC Infocon: $label $level->{def}\n";
 
 # daily_alert.html is a small fragment with a single link to the current diary
-my $alert = fetch($alerturl, $alertcache);
-if ($alert =~ m{<a\s+href="([^"]+)"[^>]*>\s*(.*?)\s*</a>}is) {
-  my ($href, $text) = ($1, $2);
+my ($href, $text) = alertLink(fetch($alerturl, $alertcache,
+    sub { defined((alertLink($_[0]))[0]) }));
+if (defined $href) {
+  $href = decodeEntities($href);
   $href =~ s{^http://}{https://};
+  $href =~ s{^//}{https://};
+  $href = "https://isc.sans.edu" . ($href =~ m{^/} ? "" : "/") . $href
+    if $href !~ m{^https?://}i;
   $text =~ s/<[^>]+>//g;
   $text = decodeEntities($text);
   $text =~ s/\s+https?:\S+//g;   # drop any url embedded in the link text
