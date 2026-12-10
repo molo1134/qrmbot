@@ -1,0 +1,56 @@
+#!/usr/bin/perl -w
+#
+# Report the current SANS INFOCOM level.
+#
+# 2-clause BSD license.
+# Copyright (c) 2026 cjh@github. All rights reserved.
+#
+# Data from https://isc.sans.edu/infocon.txt -- no API key required.
+
+use strict;
+
+use File::Basename;
+use Cwd 'realpath';
+use lib dirname(realpath(__FILE__));
+use Colors;
+use Util;
+
+my $username = $ENV{'USER'} || $ENV{'USERNAME'} || getpwuid($<);
+# change this to 0 to always exit with success
+our $exitnonzeroonerror = 1;
+$exitnonzeroonerror = 0 if $username eq getEggdropUID();
+
+my $url = "https://isc.sans.edu/infocon.txt";
+
+my $i = 0;
+while ($i <= $#ARGV) {
+  if ($ARGV[$i] eq "about") {
+    print "current INFOCOM level from $url\n";
+    exit $exitnonzeroonerror;
+  }
+  $i++;
+}
+
+open (HTTP, '-|', "curl --max-time 10 -s -k -L '$url'");
+my $level = <HTTP>;
+close(HTTP);
+
+$level =~ s/^\s+|\s+$//g if defined $level;
+$level = lc($level) if defined $level;
+
+if (not defined $level or $level !~ /^(green|yellow|orange|red)$/) {
+  print "error while retrieving data: $url\n";
+  exit $exitnonzeroonerror;
+}
+
+print "INFOCOM level: " . colorize($level) . "\n";
+
+sub colorize {
+  my $s = shift;
+  return $s if not defined $s;
+  $s = green($s) if $s eq "green";
+  $s = yellow($s) if $s eq "yellow";
+  $s = darkYellow($s) if $s eq "orange";
+  $s = red($s) if $s eq "red";
+  return $s;
+}

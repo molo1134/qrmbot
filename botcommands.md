@@ -7,6 +7,7 @@
  * `!bands` -- display HF propagation information
  * `!solar` -- display solar ionospheric conditions
  * `!xray` -- display xray flux
+ * `!infocom` -- display current SANS INFOCOM level
  * `!kindex` `!ki` `!kf` -- 3-day k-index forecast
  * `!forecast` -- 27 day solar forecast
  * `!45day` `!usaf` -- USAF 45 day solar forecast
@@ -281,6 +282,17 @@ Example:
 ```
 
 Data source: GOES via NOAA SWPC
+
+### `!infocom` -- display current SANS INFOCOM level
+
+Example:
+
+```
+    <molo1134> !infocom
+    <qrm> INFOCOM level: yellow
+```
+
+Data source: SANS Internet Storm Center
 
 ### `!kindex` `!ki` `!kf` -- 3-day k-index forecast
 
@@ -1694,4 +1706,5 @@ account and set your origin.  Note: **only decimal degrees are accepted for !set
 * Sats: http://www.amsat.org/amsat/ftp/keps/current/nasabare.txt
 * Cryptocurrency prices: https://coinmarketcap.com/api/
 * RDAP bootstrap registry: https://data.iana.org/rdap/
+* INFOCOM level: https://isc.sans.edu/infocon.txt
 

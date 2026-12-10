@@ -65,6 +65,9 @@ bind msg - !longterm msg_longtermforecast
 bind pub - !xray xray
 bind msg - !xray msg_xray
 
+bind pub - !infocom infocom
+bind msg - !infocom msg_infocom
+
 bind pub - !lotw lotw
 bind msg - !lotw msg_lotw
 bind pub - !lotwstatus lotwstatus_pub
@@ -232,6 +235,7 @@ set bandsbin "/home/eggdrop/bin/bands"
 set propbin "/home/eggdrop/bin/prop"
 set zonesbin "/home/eggdrop/bin/zone_prop"
 set xraybin "/home/eggdrop/bin/xray"
+set infombin "/home/eggdrop/bin/infocom"
 set forecastbin "/home/eggdrop/bin/solarforecast"
 set longtermforecastbin "/home/eggdrop/bin/longtermforecast"
 set lotwbin "/home/eggdrop/bin/lotwcheck"
@@ -887,6 +891,29 @@ proc msg_xray {nick uhand handle input} {
 	global xraybin
 	putlog "xray msg: $nick $uhand $handle $input"
 	set fd [open "|${xraybin} " r]
+	fconfigure $fd -encoding utf-8
+	while {[gets $fd line] >= 0} {
+		putmsg "$nick" "$line"
+	}
+	close $fd
+}
+
+proc infocom { nick host hand chan text } {
+	global infombin
+	putlog "infocom pub: $nick $host $hand $chan $text"
+
+	set fd [open "|${infombin} " r]
+	fconfigure $fd -encoding utf-8
+	while {[gets $fd line] >= 0} {
+		putchan $chan "$line"
+	}
+	close $fd
+}
+
+proc msg_infocom {nick uhand handle input} {
+	global infombin
+	putlog "infocom msg: $nick $uhand $handle $input"
+	set fd [open "|${infombin} " r]
 	fconfigure $fd -encoding utf-8
 	while {[gets $fd line] >= 0} {
 		putmsg "$nick" "$line"
