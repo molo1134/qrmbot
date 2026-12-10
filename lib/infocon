@@ -1,0 +1,152 @@
+#!/usr/bin/perl -w
+#
+# Report the SANS Internet Storm Center Infocon status.
+#
+# 2-clause BSD license.
+# Copyright (c) 2026 molo1134@github.  All rights reserved.
+
+use strict;
+use utf8;
+use feature 'unicode_strings';
+binmode(STDOUT, ":utf8");
+
+use File::Basename;
+use Cwd 'realpath';
+use lib dirname(realpath(__FILE__));
+use Colors;
+use Util;
+
+use JSON qw( decode_json );
+use File::Path qw( make_path );
+
+my $username = $ENV{'USER'} || $ENV{'USERNAME'} || getpwuid($<);
+# change this to 0 to always exit with success
+our $exitnonzeroonerror = 1;
+$exitnonzeroonerror = 0 if $username eq getEggdropUID();
+
+my $statusurl = "https://isc.sans.edu/api/infocon?json";
+my $alerturl  = "https://isc.sans.edu/daily_alert.html";
+
+my $cachedir = $ENV{HOME} . "/.qrmbot/cache";
+my $statuscache = "$cachedir/infocon-status.json";
+my $alertcache  = "$cachedir/infocon-alert.html";
+my $maxAge = 60 * 15; # 15 minutes
+
+# Shortened from the "Infocon Definition" table at
+# https://isc.sans.edu/infocon.html
+my %levels = (
+  green  => { color => \&blackOnGreen, def =>
+    "Everything is normal. No significant new threat known." },
+  blue   => { color => \&whiteOnBlue, def =>
+    "Test status only. Everything is normal." },
+  yellow => { color => \&blackOnYellow, def =>
+    "Tracking a significant new threat; infrastructure impact unknown or minor, local impact could be significant. Take immediate specific action. (e.g. MSBlaster)" },
+  orange => { color => \&blackOnOrange, def =>
+    "Major connectivity disruption imminent or in progress. (e.g. Code Red, SQL Slammer)" },
+  red    => { color => \&whiteOnRed, def =>
+    "Loss of connectivity across a large part of the Internet." },
+);
+
+# Fetch $url, caching it in $cachefile for $maxAge seconds.  Only responses
+# accepted by $valid are cached; if the fetch fails, fall back to a stale
+# cached copy rather than erroring out.
+sub fetch {
+  my ($url, $cachefile, $valid) = @_;
+  my $cached;
+  if (-e $cachefile) {
+    $cached = slurp($cachefile);
+    $cached = undef if not $valid->($cached);
+    my @st = stat $cachefile;
+    return $cached if defined $cached and time - $st[9] <= $maxAge;
+  }
+
+  my $data = "";
+  if (open(my $http, '-|', "curl --fail --max-time 10 -s -L " . shellQuote($url))) {
+    binmode($http, ":utf8");
+    { local $/; $data = <$http>; }
+    close($http);
+    $data = "" if not defined $data or $? != 0;
+  }
+
+  if ($data ne "" and $valid->($data)) {
+    make_path($cachedir) if not -d $cachedir;
+    my $tmp = "$cachefile.$$";
+    if (open(my $fh, '>:utf8', $tmp)) {
+      print $fh $data;
+      if (close($fh)) {
+        rename($tmp, $cachefile) or unlink($tmp);
+      } else {
+        unlink($tmp);
+      }
+    }
+    return $data;
+  }
+
+  return $cached // "";
+}
+
+sub statusOf {
+  my $json = shift;
+  my $d = eval { decode_json($json) };
+  return undef if ref($d) ne "HASH";
+  my $s = $d->{status};
+  return undef if not defined $s or ref($s) or $s eq "";
+  return lc($s);
+}
+
+sub alertLink {
+  my $html = shift;
+  return undef if $html !~ m{<a\s+href="([^"]+)"[^>]*>\s*(.*?)\s*</a>}is;
+  return ($1, $2);
+}
+
+sub slurp {
+  my $f = shift;
+  open(my $fh, '<:utf8', $f) or return "";
+  local $/;
+  my $d = <$fh>;
+  close($fh);
+  return $d // "";
+}
+
+my $status = statusOf(fetch($statusurl, $statuscache,
+    sub { defined statusOf($_[0]) }));
+if (not defined $status) {
+  print "error: unable to retrieve ISC Infocon status\n";
+  exit $exitnonzeroonerror;
+}
+
+my $level = $levels{$status};
+if (not defined $level) {
+  print "ISC Infocon: ", bold(uc($status)), " (unknown status) https://isc.sans.edu/infocon.html\n";
+  exit $exitnonzeroonerror;
+}
+
+# pad the label so the background color reads as a badge; skip the padding
+# when there is no color, to avoid doubled spaces
+my $pad = $Colors::highlight eq "none" ? "" : " ";
+my $label = $level->{color}->($pad . uc($status) . $pad);
+print "ISC Infocon: $label $level->{def}\n";
+
+# daily_alert.html is a small fragment with a single link to the current diary
+my ($href, $text) = alertLink(fetch($alerturl, $alertcache,
+    sub { defined((alertLink($_[0]))[0]) }));
+if (defined $href) {
+  $href = decodeEntities($href);
+  $href =~ s{^http://}{https://};
+  $href =~ s{^//}{https://};
+  $href = "https://isc.sans.edu" . ($href =~ m{^/} ? "" : "/") . $href
+    if $href !~ m{^https?://}i;
+  $text =~ s/<[^>]+>//g;
+  $text = decodeEntities($text);
+  $text =~ s/\s+https?:\S+//g;   # drop any url embedded in the link text
+  $text =~ s/\s+/ /g;
+  $text =~ s/^\s+|\s+$//g;
+  if ($text ne "") {
+    print "Latest: $text -- $href\n";
+  } else {
+    print "Latest: $href\n";
+  }
+}
+
+exit 0;
