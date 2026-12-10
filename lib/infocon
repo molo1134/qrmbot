@@ -26,6 +26,8 @@ $exitnonzeroonerror = 0 if $username eq getEggdropUID();
 
 my $statusurl = "https://isc.sans.edu/api/infocon?json";
 my $alerturl  = "https://isc.sans.edu/daily_alert.html";
+# ISC asks bots to include a contact address: https://isc.sans.edu/properbots.html
+my $useragent = "qrmbot infocon/1.0 (qrm\@idtn.org)";
 
 my $cachedir = $ENV{HOME} . "/.qrmbot/cache";
 my $statuscache = "$cachedir/infocon-status.json";
@@ -47,6 +49,9 @@ my %levels = (
     "Loss of connectivity across a large part of the Internet." },
 );
 
+# why the most recent fetch() failed, for the error message
+my $fetcherr = "";
+
 # Fetch $url, caching it in $cachefile for $maxAge seconds.  Only responses
 # accepted by $valid are cached; if the fetch fails, fall back to a stale
 # cached copy rather than erroring out.
@@ -61,11 +66,19 @@ sub fetch {
   }
 
   my $data = "";
-  if (open(my $http, '-|', "curl --fail --max-time 10 -s -L " . shellQuote($url))) {
+  $fetcherr = "";
+  if (open(my $http, '-|', "curl --fail --max-time 10 -s -k -L -A " .
+      shellQuote($useragent) . " " . shellQuote($url))) {
     binmode($http, ":utf8");
     { local $/; $data = <$http>; }
     close($http);
-    $data = "" if not defined $data or $? != 0;
+    if ($? != 0) {
+      $fetcherr = "curl exit " . ($? >> 8);
+      $data = "";
+    }
+    $data //= "";
+  } else {
+    $fetcherr = "unable to run curl";
   }
 
   if ($data ne "" and $valid->($data)) {
@@ -82,6 +95,7 @@ sub fetch {
     return $data;
   }
 
+  $fetcherr = "unexpected response" if $fetcherr eq "";
   return $cached // "";
 }
 
@@ -112,7 +126,8 @@ sub slurp {
 my $status = statusOf(fetch($statusurl, $statuscache,
     sub { defined statusOf($_[0]) }));
 if (not defined $status) {
-  print "error: unable to retrieve ISC Infocon status\n";
+  my $why = $fetcherr ne "" ? " ($fetcherr)" : "";
+  print "error: unable to retrieve ISC Infocon status$why\n";
   exit $exitnonzeroonerror;
 }
 
