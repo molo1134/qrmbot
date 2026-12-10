@@ -84,6 +84,7 @@
  * `!steam` -- Steam game info (name, price, rating, description)
  * `!book` -- book info from Open Library (title, author, year, rating, description)
  * `!rdap` `!whois` -- domain registration lookup via RDAP (registrar, dates, nameservers)
+ * `!infocon` -- SANS Internet Storm Center Infocon threat level
  * `!nhl` -- NHL scores and playoff standing: live game, last/next game, and division/wild-card position for a team (e.g. `!nhl flyers`, `!flyers`)
  * `!mlb` -- MLB scores: live game, next game, or standings for a team (e.g. `!mlb phillies`, `!phillies`)
  * `!wc` -- World Cup 2026 scores: today's matches, team info, or group standings (e.g. `!wc usa`, `!wc group d`, `!usa`)
@@ -1263,6 +1264,32 @@ Data source: https://data.iana.org/rdap/ (bootstrap registry); the queries
 themselves go to the registry's own RDAP server, or to its WHOIS service on
 port 43 when RDAP has no answer.
 
+### `!infocon` -- SANS Internet Storm Center Infocon status
+
+Usage:
+
+```
+    !infocon
+```
+
+Reports the current [ISC Infocon](https://isc.sans.edu/infocon.html) threat
+level, color-coded, with a short version of its definition from ISC's Infocon
+Definition table.  A second line links the latest ISC diary entry when one is
+listed.  Results are cached for 15 minutes.
+
+Example:
+
+```
+    <molo1134> !infocon
+    <qrm> ISC Infocon:  YELLOW  Tracking a significant new threat; infrastructure
+          impact unknown or minor, local impact could be significant. Take
+          immediate specific action. (e.g. MSBlaster)
+    <qrm> Latest: ISC Stormcast For Thursday, December 10th, 2026 --
+          https://isc.sans.edu/diary.html
+```
+
+Data source: https://isc.sans.edu/infocon.html
+
 ## Geophysical-related commands:
 
 ### `!wx` `!wxfull` -- show current weather conditions
@@ -1694,4 +1721,5 @@ account and set your origin.  Note: **only decimal degrees are accepted for !set
 * Sats: http://www.amsat.org/amsat/ftp/keps/current/nasabare.txt
 * Cryptocurrency prices: https://coinmarketcap.com/api/
 * RDAP bootstrap registry: https://data.iana.org/rdap/
+* ISC Infocon: https://isc.sans.edu/api/infocon and https://isc.sans.edu/daily_alert.html
 

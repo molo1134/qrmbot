@@ -1,0 +1,115 @@
+#!/usr/bin/perl -w
+#
+# Report the SANS Internet Storm Center Infocon status.
+#
+# 2-clause BSD license.
+# Copyright (c) 2026 molo1134@github.  All rights reserved.
+
+use strict;
+use utf8;
+use feature 'unicode_strings';
+binmode(STDOUT, ":utf8");
+
+use File::Basename;
+use Cwd 'realpath';
+use lib dirname(realpath(__FILE__));
+use Colors;
+use Util;
+
+use JSON qw( decode_json );
+
+my $username = $ENV{'USER'} || $ENV{'USERNAME'} || getpwuid($<);
+# change this to 0 to always exit with success
+our $exitnonzeroonerror = 1;
+$exitnonzeroonerror = 0 if $username eq getEggdropUID();
+
+my $statusurl = "https://isc.sans.edu/api/infocon?json";
+my $alerturl  = "https://isc.sans.edu/daily_alert.html";
+
+my $cachedir = $ENV{HOME} . "/.qrmbot/cache";
+my $statuscache = "$cachedir/infocon-status.json";
+my $alertcache  = "$cachedir/infocon-alert.html";
+my $maxAge = 60 * 15; # 15 minutes
+
+# Shortened from the "Infocon Definition" table at
+# https://isc.sans.edu/infocon.html
+#   label colors: IRC "fg,bg" code, VT220 SGR code
+my %levels = (
+  green  => { irc => "1,3",  vt => "30;42", def =>
+    "Everything is normal. No significant new threat known." },
+  blue   => { irc => "0,2",  vt => "97;44", def =>
+    "Test status only. Everything is normal." },
+  yellow => { irc => "1,8",  vt => "30;43", def =>
+    "Tracking a significant new threat; infrastructure impact unknown or minor, local impact could be significant. Take immediate specific action. (e.g. MSBlaster)" },
+  orange => { irc => "1,7",  vt => "30;48;5;208", def =>
+    "Major connectivity disruption imminent or in progress. (e.g. Code Red, SQL Slammer)" },
+  red    => { irc => "0,4",  vt => "97;41", def =>
+    "Loss of connectivity across a large part of the Internet." },
+);
+
+sub fetch {
+  my ($url, $cachefile) = @_;
+  if (-e $cachefile) {
+    my @st = stat $cachefile;
+    return slurp($cachefile) if $st[7] > 0 and time - $st[9] <= $maxAge;
+  }
+  my $data = "";
+  open(HTTP, '-|', "curl --stderr - --max-time 10 -s -L '$url'");
+  binmode(HTTP, ":utf8");
+  { local $/; $data = <HTTP>; }
+  close(HTTP);
+  $data = "" if not defined $data or $? != 0;
+  if ($data ne "") {
+    system("mkdir -p $cachedir") if not -d $cachedir;
+    if (open(my $fh, '>:utf8', $cachefile)) {
+      print $fh $data;
+      close($fh);
+    }
+  }
+  return $data;
+}
+
+sub slurp {
+  my $f = shift;
+  open(my $fh, '<:utf8', $f) or return "";
+  local $/;
+  my $d = <$fh>;
+  close($fh);
+  return $d // "";
+}
+
+my $json = fetch($statusurl, $statuscache);
+my $status;
+eval { $status = lc(decode_json($json)->{status} // ""); };
+if (not defined $status or $status eq "") {
+  print "error: unable to retrieve ISC Infocon status\n";
+  exit $exitnonzeroonerror;
+}
+
+my $level = $levels{$status};
+if (not defined $level) {
+  print "ISC Infocon: ", bold(uc($status)), " (unknown status) https://isc.sans.edu/infocon.html\n";
+  exit $exitnonzeroonerror;
+}
+
+my $label = colorIrcVt220($level->{irc}, $level->{vt}, " " . uc($status) . " ");
+print "ISC Infocon: $label $level->{def}\n";
+
+# daily_alert.html is a small fragment with a single link to the current diary
+my $alert = fetch($alerturl, $alertcache);
+if ($alert =~ m{<a\s+href="([^"]+)"[^>]*>\s*(.*?)\s*</a>}is) {
+  my ($href, $text) = ($1, $2);
+  $href =~ s{^http://}{https://};
+  $text =~ s/<[^>]+>//g;
+  $text = decodeEntities($text);
+  $text =~ s/\s+https?:\S+//g;   # drop any url embedded in the link text
+  $text =~ s/\s+/ /g;
+  $text =~ s/^\s+|\s+$//g;
+  if ($text ne "") {
+    print "Latest: $text -- $href\n";
+  } else {
+    print "Latest: $href\n";
+  }
+}
+
+exit 0;
