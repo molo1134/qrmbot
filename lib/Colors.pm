@@ -22,6 +22,10 @@ require Exporter;
               red
               redOnWhite
               blackOnWhite
+              blackOnGreen
+              blackOnYellow
+              blackOnOrange
+              whiteOnRed
               yellow
               green
               lightgreen
@@ -112,6 +116,26 @@ sub blackOnWhite {
   my $s = shift;
   return undef if not defined($s);
   return colorIrcVt220("1,0", "0;30;48;5;15", $s);
+}
+sub blackOnGreen {
+  my $s = shift;
+  return undef if not defined($s);
+  return colorIrcVt220("1,3", "0;30;48;5;2", $s);
+}
+sub blackOnYellow {
+  my $s = shift;
+  return undef if not defined($s);
+  return colorIrcVt220("1,8", "0;30;48;5;11", $s);
+}
+sub blackOnOrange {
+  my $s = shift;
+  return undef if not defined($s);
+  return colorIrcVt220("1,7", "0;30;48;5;208", $s);
+}
+sub whiteOnRed {
+  my $s = shift;
+  return undef if not defined($s);
+  return colorIrcVt220("0,4", "0;37;48;5;9", $s);
 }
 
 sub lightBlueOnLightRed {
