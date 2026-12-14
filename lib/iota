@@ -38,7 +38,7 @@ if ($#ARGV < 0 || length($ARGV[0]) == 0) {
 }
 
 
-my $search_url = "https://www.iota-world.org/islands-on-the-air/iota-groups-islands/groups.html";
+my $search_url = "https://www.iota-world.org/islands-on-the-air/iota-groups-islands/";
 my $data = uri_escape("filter[search]") . "=" . uri_escape($term);
 #print "$data\n";
 my $in_tbody = 0;
@@ -48,8 +48,8 @@ my @result;
 open(HTML, '-|', "curl -k -L --max-time 10 --retry 1 -s '$search_url' --data '$data'");
 while (<HTML>) {
   $in_tbody = 1 if /<tbody>/;
-  if ($in_tbody and m|<a style="color:blue" href=".*/group/(\d+).html">|) {
-    $url = "https://www.iota-world.org/islands-on-the-air/iota-groups-islands/group/$1.html";
+  if ($in_tbody and m|<a style="color:blue" href=".*/(\d+).html">|) {
+    $url = "https://www.iota-world.org/islands-on-the-air/iota-groups-islands/$1.html";
     #print "url: $url\n";
   }
   if ($in_tbody and m|^\s*([A-Z]+-\d+)</a>\s*$|) {
@@ -62,7 +62,7 @@ while (<HTML>) {
   }
   if ($in_tbody and m|</tr>|) {
     #print "$id $desc -- $url\n";
-    push @result, "$id|$desc|$url";
+    push @result, "$id|$desc|$url" if defined $id;
     ($id, $url, $desc) = (undef, undef, undef);
   }
   $in_tbody = 0 if m|</tbody>|;
