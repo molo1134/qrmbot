@@ -51,17 +51,24 @@ actual browser to work around TLS fingerprinting:
 To work around Cloudflare and similar protection layers, some requests make
 use of the [srapingant](https://scrapingant.com/) service.  Their free tier
 allows 10,000 API credits per month.  The following commands can make use of
-the scrapingant key: `adsb`, `amcon`, `debt`, and `linksummary`.  Place the
+the scrapingant key: `adsb`, `amcon`, `debt`, `linksummary`, and `qrz`.  Place the
 key in `$HOME/.qrmbot/keys/scrapingantkey` with contents formatted like this:
 
 ```perl
     our $scrapingant_key="0123456789abcdef0123456789abcdef";
 ```
 
+`qrz` can also use [ScrapeOps](https://scrapeops.io/) (tried before
+ScrapingAnt) via `$HOME/.qrmbot/keys/scrapeopskey`:
+
+```perl
+    our $scrapeops_key="0123456789abcdef0123456789abcdef";
+```
+
 ### Building `libastro-satpass-perl`
 
 ```
-$ sudo apt-get install git dh-make-perl apt-file
+$ sudo apt-get install git dh-make-perl apt-file libmodule-build-perl
 $ sudo apt-file update
 $ git clone 'https://github.com/trwyant/perl-Astro-Coord-ECI.git'
 $ cd perl-Astro-Coord-ECI
@@ -92,6 +99,7 @@ $ sudo dpkg -i ../libastro-satpass-perl_0.077-1_all.deb
 * `$HOME/.qrmbot/keys/imgur` -- API key for [imgur.com](https://imgur.com/)
 * `$HOME/.qrmbot/keys/omdbapi` -- API key for [omdbapi.com](https://www.omdbapi.com/)
 * `$HOME/.qrmbot/keys/scrapingantkey` -- API key for [scrapingant.com](https://scrapingant.com/)
+* `$HOME/.qrmbot/keys/scrapeopskey` -- API key for [scrapeops.io](https://scrapeops.io/) (optional, for `qrz`)
 
 ## Cache files / state
 

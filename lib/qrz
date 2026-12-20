@@ -3,13 +3,24 @@
 # qrz.com callsign lookup.
 
 # 2-clause BSD license.
-# Copyright (c) 2017, 2018, 2019, 2020, 2021, 2022 molo1134@github. All rights reserved.
+# Copyright (c) 2017, 2018, 2019, 2020, 2021, 2022, 2026 molo1134@github. All rights reserved.
 
 # in order to retrieve info from qrz.com, you need to put these two lines in
 # $HOME/.qrmbot/creds/qrz :
 
 # $login_callsign="YOURCALL";
 # $login_password="yourpass";
+
+# As of December 2026, qrz has gone behind cloudflare and we need a proxy
+# service like scrapeops or scrapingant to retrieve the pages.
+
+# in $HOME/.qrmbot/keys/scrapeopskey :
+#
+# our $scrapeops_key="<key>";
+
+# in $HOME/.qrmbot/keys/scrapingantkey :
+#
+# our $scrapingant_key="<key>";
 
 use strict;
 use utf8;
@@ -23,6 +34,7 @@ use MIME::Base64;
 
 use Cwd 'realpath';
 use File::Basename;
+use File::Temp qw(tempfile);
 use lib dirname(realpath(__FILE__));
 use Colors;
 use Location;
@@ -30,13 +42,26 @@ use Util;
 
 my $username = $ENV{'USER'} || $ENV{'USERNAME'} || getpwuid($<);
 
+our $scrapingant_key=undef;
+my $scrapingantfile = $ENV{'HOME'} . "/.qrmbot/keys/scrapingantkey";
+if (-e ($scrapingantfile)) {
+  require($scrapingantfile);
+}
+
+our $scrapeops_key :shared = undef;
+my $scrapeopsfile = $ENV{'HOME'} . "/.qrmbot/keys/scrapeopskey";
+if (-e ($scrapeopsfile)) {
+  require($scrapeopsfile);
+}
+
+
 # change this to 0 to always exit with success
 our $exitnonzeroonerror = 1;
 $exitnonzeroonerror = 0 if $username eq getEggdropUID();
 
 # change to user agent string to avoid using the default wget or curl user agent
 #my $useragent = undef;
-our $useragent = "Mozilla/5.0 (X11; U; Linux i686 (x86_64); en-US; rv:1.9.2) Gecko/20100115 Firefox/3.6";
+our $useragent = "Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0";
 
 # in order to calculate distance and bearing to the other station, set origin
 # latitude and longitude here, or in $HOME/.qrmbot/conf/qth :
@@ -218,7 +243,7 @@ our $url;
 
 my $encodedcall = uri_escape_utf8($call);
 $encodedcall =~ s/%20/+/g;
-$url = "$baseurl/lookup/?query=$encodedcall&mode=$type";
+$url = "$baseurl/db/?query=$encodedcall&mode=$type";
 #print "$url\n";
 
 our $useragentoption = "";
@@ -268,13 +293,13 @@ open (COOKIES, "<", $cookiefile);
 while (<COOKIES>) {
   if (/^\.qrz\.com.*FALSE\t([0-9]+)/) {
     my $cookietime = $1;
-    $needlogin = 1 if $cookietime <= time();
+    $needlogin = 1 if $cookietime != 0 and $cookietime <= time();
   }
 }
 close COOKIES;
 
+#print "cookies expired -- doing login.\n";
 doLogin() if $needlogin;
-  #print "cookies expired -- doing login.\n";
 
 our ($retcall, $country, $name, $sk, $class, $mail, $grid, $lat, $lon, $geosrc,
   $born, @prevcalls, $email, $codes, $website, $iota, $lotw, $eqsl,
@@ -415,6 +440,21 @@ $dmrIds =~ s/,/, /g if defined $dmrIds;
 $subscriber = 0 if not defined $subscriber;
 $twofa = 0 if not defined $twofa;
 
+# debug
+#print "retcall: $retcall, ", unpack('H*',$retcall), "\n";
+#print "country: $country, ", unpack('H*',$country), "\n";
+#print "name: $name, ", unpack('H*',$name), "\n";
+#print "nickname: $nickname, ", unpack('H*',$nickname), "\n";
+#print "email: $email, ", unpack('H*',$email), "\n";
+#print "born: $born, ", unpack('H*',$born), "\n";
+#print "class: $class, ", unpack('H*',$class), "\n";
+#print "iota: $iota, ", unpack('H*',$iota), "\n";
+#print "codes: $codes, ", unpack('H*',$codes), "\n";
+#print "dmrIds: $dmrIds, ", unpack('H*',$dmrIds), "\n";
+#print "----\n";
+#print "mail: $mail, ", unpack('H*',$mail), "\n";
+#print "----\n";
+
 print bold($retcall), ": $country: $name";
 print " (\"$nickname\")" if defined $nickname and length($nickname) > 0;
 print green("✔") if $twofa == 1;
@@ -507,7 +547,7 @@ if (defined($lat)) {
 
     printf(" -- %.1f km, %.0f° from %s", $dist, $bearing, $localgrid);
 
-    print(" -- propagation: ", renderPropBestBand("$mylat,$mylon", "$lat,$lon", "SSB"));
+    print(" -- prop: ", renderPropBestBand("$mylat,$mylon", "$lat,$lon", "SSB"));
     print("; ", renderPropBestBand("$mylat,$mylon", "$lat,$lon", "CW"));
     print("; ", renderPropBestBand("$mylat,$mylon", "$lat,$lon", "FT8"));
   }
@@ -522,6 +562,131 @@ exit 0;
 
 
 
+
+sub getCookieHeader {
+  my $sep = shift;
+  $sep = "; " if not defined $sep;
+  return "" if not defined $cookiefile or not -e $cookiefile;
+  my $cookies = "";
+  open(COOKIES, "<", $cookiefile) or return "";
+  while (<COOKIES>) {
+    chomp;
+    next if not /^\.qrz\.com/;
+    my (undef, undef, undef, undef, undef, $k, $v) = split /\t/;
+    next if not defined $k or not defined $v;
+    $cookies .= $sep if length($cookies) > 0;
+    $cookies .= "$k=$v";
+  }
+  close(COOKIES);
+  return $cookies;
+}
+
+sub fetchPage {
+  my ($method, $targeturl) = @_;
+  my ($fh, $tmpfile) = tempfile(UNLINK => 1);
+  close($fh);
+
+  my $fetchurl = $targeturl;
+  my $cookie = "";
+  my $usecookiejar = 0;
+
+  if ($method eq "scrapeops") {
+    if (not defined $scrapeops_key) {
+      unlink $tmpfile;
+      return (0, undef, "no key");
+    }
+    $fetchurl = "https://proxy.scrapeops.io/v1/?api_key=" . uri_escape($scrapeops_key) .
+      "&url=" . uri_escape($targeturl) .
+      "&country=us&keep_headers=true&render_js_cheap=true";
+    $cookie = getCookieHeader("; ");
+  } elsif ($method eq "scrapingant") {
+    if (not defined $scrapingant_key) {
+      unlink $tmpfile;
+      return (0, undef, "no key");
+    }
+    $fetchurl = "https://api.scrapingant.com/v2/general?url=" . uri_escape($targeturl) .
+      "&x-api-key=" . uri_escape($scrapingant_key) . "&browser=true";
+    $cookie = getCookieHeader(";");
+    $fetchurl .= "&cookies=" . uri_escape($cookie) if length($cookie) > 0;
+    $cookie = "";
+  } elsif ($method eq "direct") {
+    $usecookiejar = 1;
+  } else {
+    unlink $tmpfile;
+    return (0, undef, "unknown method");
+  }
+
+  my $cmd;
+  my $httpcode = "";
+  if ($httptool eq "curl") {
+    $cmd = "$httptool_base ${httptool_timeout}125 -o " . shellQuote($tmpfile) . " -w '%{http_code}' ";
+    if ($usecookiejar) {
+      $cmd .= "--cookie " . shellQuote($cookiefile) . " " if -e $cookiefile;
+    } elsif (length($cookie) > 0) {
+      $cmd .= "-H " . shellQuote("Cookie: $cookie") . " ";
+    }
+    $cmd .= shellQuote($fetchurl);
+  } elsif ($httptool eq "wget") {
+    $cmd = "wget -q -O " . shellQuote($tmpfile) . ($skipCA == 1 ? " --no-check-certificate" : "") .
+      " $useragentoption ${httptool_timeout}125 ";
+    if ($usecookiejar) {
+      $cmd .= "--load-cookies " . shellQuote($cookiefile) . " " if -e $cookiefile;
+    } elsif (length($cookie) > 0) {
+      $cmd .= "--header " . shellQuote("Cookie: $cookie") . " ";
+    }
+    $cmd .= shellQuote($fetchurl);
+  } else {
+    unlink $tmpfile;
+    return (0, undef, "unknown http tool");
+  }
+
+  my $rc = 0;
+  if (not open(my $STATUS, "-|", $cmd)) {
+    my $e = $!;
+    unlink $tmpfile;
+    return (0, undef, "open failed: $e");
+  } else {
+    if ($httptool eq "curl") {
+      $httpcode = <$STATUS>;
+      $httpcode = "" if not defined $httpcode;
+      chomp $httpcode;
+    }
+    close($STATUS);
+    $rc = $? >> 8;
+  }
+
+  local $/;
+  my $body = "";
+  if (open(my $BODY, "<", $tmpfile)) {
+    $body = <$BODY>;
+    $body = "" if not defined $body;
+    close($BODY);
+  }
+
+  my $err = undef;
+  if ($rc != 0) {
+    $err = "curl exit $rc";
+  } elsif ($httptool eq "curl" and $httpcode !~ /^2/) {
+    $err = "HTTP $httpcode";
+  } elsif (length($body) == 0) {
+    $err = "empty response";
+  } elsif ($body =~ /<title>\s*Just a moment/i or
+           $body =~ /challenges\.cloudflare\.com/i or
+           $body =~ /<title>\s*Attention Required/i) {
+    $err = "cloudflare challenge";
+  } elsif ($body =~ /^\s*[\{\[]/) {
+    # JSON error response from a proxy API
+    $err = "proxy error response";
+  } elsif ($body !~ /qrz/i or $body !~ /<html/i) {
+    $err = "unexpected response";
+  }
+
+  if (defined $err) {
+    unlink $tmpfile;
+    return (0, undef, $err);
+  }
+  return (1, $tmpfile, undef);
+}
 
 sub doLogin {
 
@@ -704,9 +869,34 @@ sub getAndParseData {
     return;
   }
 
-  #print "$url\n";
-  open (HTTP, '-|', "$httptool_base ${httptool_timeout}15 " .
-		    "$httptool_loadcookies '$url'");
+  # Build the request fresh each time (including recursive calls after a
+  # re-login) so that the current cookies are always sent.
+  my $targeturl = "$baseurl/db/?query=$encodedcall&mode=$type";
+
+  # Try each configured/protected fetch method in turn.  The proxies handle
+  # Cloudflare bot protection; direct is a last resort.
+  my @fetchmethods;
+  push @fetchmethods, "scrapeops" if defined $scrapeops_key;
+  push @fetchmethods, "scrapingant" if defined $scrapingant_key;
+  push @fetchmethods, "direct";
+
+  my $tmpfile = undef;
+  my @errors;
+  for my $method (@fetchmethods) {
+    my ($ok, $file, $err) = fetchPage($method, $targeturl);
+    if ($ok) {
+      $tmpfile = $file;
+      last;
+    }
+    push @errors, "$method: $err";
+  }
+  if (not defined $tmpfile) {
+    my $lasterror = @errors ? join("; ", @errors) : "no fetch method available";
+    print "error: unable to retrieve qrz.com page ($lasterror)\n";
+    exit $exitnonzeroonerror;
+  }
+
+  open (HTTP, "<", $tmpfile) or die "unable to open response: $!";
   binmode(HTTP, ":utf8");
   while (<HTTP>) {
     #print;
@@ -793,14 +983,23 @@ sub getAndParseData {
     }
 
     if (m|<title>429 Too Many Requests</title>|i) {
-      print "qrz.com: 429: Too Many Requests\n";
-      exit $exitnonzeroonerror;
+      if ($autoxml > 0) {
+        print "Warning: qrz.com: 429: Too Many Requests\n";
+	close(HTTP);
+	unlink $tmpfile if defined $tmpfile;
+	scrapeXML();
+	return;
+      } else {
+        print "qrz.com: 429: Too Many Requests\n";
+        exit $exitnonzeroonerror;
+      }
     }
 
     if (/Service limit exceeded/) {
       if ($autoxml > 0) {
 	print "Warning: Service limit exceeded. Too many lookups.\n";
 	close(HTTP);
+	unlink $tmpfile if defined $tmpfile;
 	scrapeXML();
 	return;
       } else {
@@ -841,7 +1040,15 @@ sub getAndParseData {
       # For some reason it times out a login even though the cookies have not
       # yet expired.
       close(HTTP);
+      unlink $tmpfile if defined $tmpfile;
       #print "Login required\n";
+      our $logintries;
+      $logintries = 0 if not defined $logintries;
+      if ($logintries >= 1) {
+	print "error: login was not accepted\n";
+	exit $exitnonzeroonerror;
+      }
+      $logintries++;
       doLogin();
       getAndParseData();
       return;
@@ -853,25 +1060,38 @@ sub getAndParseData {
     }
     if (defined($retcall) and length($retcall) > 0 and
 	  $calldata and !defined($name) and
-	  /^<p class="m0".*?>(.*?)?(<br>)?<span style="color: black; font-weight: bold">(<span style='font-weight: normal'>)?(<span style='font-weight:bold'>)?([^<]+)(<span style='font-weight:bold'>)?( "([^"]*)" )?(<\/span>)?([^<]*)<\/span.*?<br *\/>(.*)$/) {
-      $attn = $1;
-      $name = "$5$10";
-      $addr1 = $addr2 = $mailcountry = $mail = $11;
-      $nickname = $8;
-      $name =~ s/^\s+//;
-      $name =~ s/\s\s+/ /;
-      $mail =~ s/<br *\/>/; /g;
-      $mail =~ s/<\/p>//g;
-      $mail =~ s/\s*$//;
-      $attn =~ s/^\s+//;
-      $mail = "Attn: $attn; $mail" if defined $attn and length($attn) > 0;
-      $addr1 =~ s/^([^<]*)<br *\/>.*$/$1/;
-      $addr2 =~ s/^[^<]*<br *\/>([^<]*)<br *\/>.*$/$1/;
-      if ($addr2 =~ m/(.*),\s+([A-Z]{2})\s+([0-9]{5})/) {
+	  /^<p class="m0"[^>]*>(.*)<\/p>/) {
+      my $block = $1;
+      # strip callsign suffix span, keep the bold name span separately
+      $block =~ s/<span class="csgnl[^"]*">.*?<\/span>//g;
+      if ($block =~ s/<span style="color: black; font-weight: bold">(.*?)<\/span>//) {
+	$name = $1;
+	$name =~ s/^\s+//;
+	$name =~ s/\s+$//;
+	$name =~ s/\s\s+/ /;
+      }
+      my @lines = split /<br\s*\/?>/, $block;
+      for my $l (@lines) {
+	$l =~ s/<[^>]*>//g;
+	$l =~ s/^\s+//;
+	$l =~ s/\s+$//;
+      }
+      $attn = shift @lines;
+      $attn = undef if defined($attn) and length($attn) == 0;
+      @lines = grep { length($_) > 0 } @lines;
+      $addr1 = shift @lines;
+      $addr2 = shift @lines;
+      $mailcountry = shift @lines;
+      my $cityline = $addr2;
+      if (defined($addr2) and $addr2 =~ m/(.*),\s+([A-Z]{2})\s+([0-9]{5})/) {
 	($addr2, $state, $zip) = ($1, $2, $3)
       }
-      $mailcountry =~ s/^.*<br *\/>(.*?)<\/p>/$1/;
-      $mailcountry =~ s/\s*$//;
+      my @mailparts;
+      push @mailparts, "Attn: $attn" if defined($attn);
+      push @mailparts, $addr1 if defined($addr1);
+      push @mailparts, $cityline if defined($cityline) and length($cityline) > 0;
+      push @mailparts, $mailcountry if defined($mailcountry);
+      $mail = join("; ", @mailparts);
       next;
     }
 
@@ -1077,6 +1297,7 @@ sub getAndParseData {
     }
   }
   close(HTTP);
+  unlink $tmpfile if defined $tmpfile;
 
   if (defined($geosrc) and $geosrc =~ /grid/) {
     $lat = undef;
