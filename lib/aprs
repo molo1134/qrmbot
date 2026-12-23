@@ -101,6 +101,11 @@ if (defined $vals{found} and $vals{found} != 1) {
   $vals{rain_24h_inch} = nearest(0.01, ($vals{rain_24h} * 0.039370079)) if defined $vals{rain_24h};
   $vals{rain_midnight_inch} = nearest(0.01, ($vals{rain_mn} * 0.039370079)) if defined $vals{rain_mn};
 
+  # aprs.fi may output float errors like: "rain_1h":"0.254","rain_24h":"5.8420000000000005","rain_mn":"5.8420000000000005"
+  $vals{rain_1h} = nearest(0.001, $vals{rain_1h}) if defined $vals{rain_1h};
+  $vals{rain_24h} = nearest(0.001, $vals{rain_24h}) if defined $vals{rain_24h};
+  $vals{rain_mn} = nearest(0.001, $vals{rain_mn}) if defined $vals{rain_mn};
+
   $vals{wind_dir} = azToNEWS($vals{wind_direction}) if defined $vals{wind_direction};
   $vals{pressure_inhg} = nearest(0.01, ($vals{pressure} * 0.029529983)) if defined $vals{pressure};
 #}
