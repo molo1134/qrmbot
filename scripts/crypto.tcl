@@ -24,6 +24,11 @@ bind msg - !eth eth_msg
 bind pub - !doge doge_pub
 bind msg - !doge doge_msg
 
+bind pub - !nano xno_pub
+bind pub - !xno xno_pub
+bind msg - !nano xno_msg
+bind msg - !xno xno_msg
+
 # load utility methods
 source scripts/util.tcl
 
@@ -40,6 +45,9 @@ proc eth_msg {nick uhand handle input} {
 }
 proc doge_msg {nick uhand handle input} {
 	crypto_msg "$nick" $uhand $handle "DOGE $input"
+}
+proc xno_msg {nick uhand handle input} {
+	crypto_msg "$nick" $uhand $handle "XNO $input"
 }
 
 proc crypto_msg {nick uhand handle input} {
@@ -67,6 +75,9 @@ proc eth_pub { nick host hand chan input } {
 }
 proc doge_pub { nick host hand chan input } {
 	crypto_pub "$nick" $host $hand $chan "DOGE $input"
+}
+proc xno_pub { nick host hand chan input } {
+	crypto_pub "$nick" $host $hand $chan "XNO $input"
 }
 
 proc crypto_pub { nick host hand chan input } {

@@ -71,7 +71,7 @@
  * `!stock` -- financial quotes
  * `!gold` `!silver` `!platinum` -- precious metal prices
  * `!crypto` -- cryptocurrency price check
- * `!bitcoin` `!btc` `!litecoin` `!ltc` `!etherium` `!eth` `!doge`
+ * `!bitcoin` `!btc` `!litecoin` `!ltc` `!etherium` `!eth` `!doge` `!nano` `!xno`
  * `!debt` -- US government debt
  * `!cpi` -- US dollar inflation calculator
  * `!setgeo` `!getgeo` -- set your qth for results in some commands †
@@ -1316,7 +1316,7 @@ Data source: https://isc.sans.edu/infocon.html
 ### `!stock` -- financial quotes
 ### `!gold` `!silver` `!platinum` -- precious metal prices
 ### `!crypto` -- cryptocurrency price check
-### `!bitcoin` `!btc` `!litecoin` `!ltc` `!etherium` `!eth` `!doge`
+### `!bitcoin` `!btc` `!litecoin` `!ltc` `!etherium` `!eth` `!doge` `!nano` `!xno`
 ### `!debt` -- US government debt
 ### `!cpi` -- US dollar inflation calculator
 
@@ -1606,7 +1606,7 @@ Data source: https://site.web.api.espn.com/apis/site/v2/sports/football/nfl/
 * `!graves` -- [GRAVES Radar](https://en.wikipedia.org/wiki/Graves_%28system%29) EME beacon status
 * `!sat` -- satellite pass predictor
 * `!qcode` or `!q` -- qcode lookup
-* `!crypto` -- cryptocurrency price check, with the following shortcuts: `!bitcoin` `!btc` `!litecoin` `!ltc` `!etherium` `!eth` `!doge`
+* `!crypto` -- cryptocurrency price check, with the following shortcuts: `!bitcoin` `!btc` `!litecoin` `!ltc` `!etherium` `!eth` `!doge` `!nano` `!xno`
 * `!rig` -- Look up amateur radio equipment by name
 
 Notes:
